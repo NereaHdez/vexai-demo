@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>VExAI · LOCUS breast lesion maps (research demo)</title>
-<meta name="description" content="Interactive research demo: LOCUS lesion maps on public BRACS whole-slide images, with a blind review mode.">
+<meta name="description" content="Interactive research demo of VExAI: validate LOCUS heatmaps on public BRACS whole-slide images, explore the maps and review cases blind.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -16,6 +16,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab active" data-mode="explore" role="tab">Explore</button>
     <button class="tab" data-mode="blind" role="tab">Blind review</button>
+    <button class="tab" data-mode="validate" role="tab">Validate maps</button>
     <button class="tab" data-mode="about" role="tab">About</button>
   </nav>
   <span class="flag">Research prototype · not for diagnosis</span>
@@ -26,6 +27,8 @@
 
   <section class="viewer-wrap">
     <div id="viewer"></div>
+    <div id="viewer2"></div>
+    <span class="vtag t1">Original</span><span class="vtag t2">Heatmap</span>
     <canvas id="overlay"></canvas>
     <div class="scalebar" id="scalebar"><div class="bar"></div><span></span></div>
     <div class="zoombtns">
@@ -59,6 +62,9 @@
     <ul>
       <li>Where slide-level classifiers fail on atypical lesions, and why: <a href="https://arxiv.org/abs/2611.19630" target="_blank" rel="noopener">arXiv:2611.19630</a>.</li>
     </ul>
+
+    <h2>Validate maps</h2>
+    <p>This is the core of VExAI: a questionnaire for pathologists to judge a model's explanations. For each case they see the slide with the heatmap, as an overlay or side by side, and answer three questions: does the map highlight the regions of interest, does it mark irrelevant areas, and roughly what share of the regions of interest did the model find. When the map misses the lesion, they outline the regions themselves, each with a level of attention and a comment. Here the heatmap is the LOCUS evidence for the class it predicted. Your answers stay in your browser, and at the end you can download them as CSV and your regions as GeoJSON, which QuPath can import.</p>
 
     <h2>Blind review mode</h2>
     <p>VExAI started as a tool for pathologists to judge model explanations without being biased by the label. In <i>Blind review</i>, the label, the prediction and the maps are hidden until you make your own call; then everything is revealed. Your answers stay in your browser (local storage).</p>

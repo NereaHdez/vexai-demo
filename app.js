@@ -26,6 +26,11 @@
   let slides = [], cur = null, mode = "explore";
   let layer = "none", autoLayer = true, opacity = 0.4, showRois = true, selTile = -1, mapItem = null;
   let answers = JSON.parse(localStorage.getItem(STORE) || "{}");
+  // validation mode (the VExAI questionnaire): session, answers and drawn regions, kept in this browser
+  const VSTORE = "vexai_demo_validation_v1";
+  let V = JSON.parse(localStorage.getItem(VSTORE) || "null") || { types: null, order: [], ans: {}, finished: false };
+  let vView = "overlay", vOp = 0.55, drawing = false, stroke = null, selReg = -1, heatItem = null, heatItem2 = null, viewer2 = null;
+  const heatCache = {};
 
   OpenSeadragon.setImageFormatsSupported({ webp: true });
   const viewer = OpenSeadragon({
@@ -45,24 +50,27 @@
   });
   window.addEventListener("hashchange", () => {
     const s = slides.find(x => x.id === decodeURIComponent(location.hash.slice(1)));
-    if (s && s !== cur && mode !== "blind") select(s);
+    if (s && s !== cur && mode !== "blind" && mode !== "validate") select(s);
   });
 
   // ------------------------------------------------------------------ tabs
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
   function setMode(m) {
+    if (mode === "validate" && m !== "validate") leaveValidate();
     mode = m;
     document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
     document.getElementById("about").classList.toggle("hidden", m !== "about");
     document.getElementById("workspace").classList.toggle("hidden", m === "about");
     if (m === "about") return;
+    if (m === "validate") { enterValidate(); return; }
     if (m === "blind") { const first = list().find(x => !revealed(x)); if (first && first !== cur) { renderList(); select(first); return; } }
     if (m === "blind" && cur && !revealed(cur)) { setLayer("none"); selTile = -1; viewer.viewport.goHome(); }
     renderList(); renderPanel(); redraw();
   }
   // blind mode: fixed order that does not follow the lesion types
   const BLIND_ORDER = ["BRACS_1602", "BRACS_1842", "BRACS_1619", "BRACS_1955", "BRACS_301", "BRACS_1897", "BRACS_1906", "BRACS_1228"];
-  const list = () => mode === "blind" ? BLIND_ORDER.map(id => slides.find(s => s.id === id)).filter(Boolean) : slides;
+  const list = () => mode === "blind" ? BLIND_ORDER.map(id => slides.find(s => s.id === id)).filter(Boolean)
+    : mode === "validate" ? V.order.map(id => slides.find(s => s.id === id)).filter(Boolean) : slides;
   const caseNo = s => list().indexOf(s) + 1;
   const revealed = s => mode !== "blind" || (answers[s.id] && answers[s.id].revealed);
 
@@ -74,7 +82,10 @@
       const b = document.createElement("button");
       b.className = "scard" + (cur && cur.id === s.id ? " active" : "");
       let right;
-      if (mode === "blind") {
+      if (mode === "validate") {
+        const a = V.ans[s.id], st = cur && cur.id === s.id ? "cur" : a && a.done ? "done" : "todo";
+        right = `<span class="vdot ${st}"></span><span class="muted">${st === "done" ? "validated" : st === "cur" ? "current" : "pending"}</span>`;
+      } else if (mode === "blind") {
         const a = answers[s.id];
         right = a && a.revealed ? `<span class="pill done">reviewed</span>` : `<span class="muted">to review</span>`;
       } else {
@@ -82,7 +93,7 @@
         right = `<span class="mark ${ok ? "ok" : "bad"}">${ok ? "✓" : "✗"}</span> <span class="pill ${GROUP[s.label]}">${s.label}</span>`;
       }
       b.innerHTML = `<img src="data/${s.id}/thumb.webp" alt="thumbnail of ${s.id}" loading="lazy">
-        <div class="row"><span class="id">${mode === "blind" ? "Case " + (i + 1) : s.id}</span><span>${right}</span></div>`;
+        <div class="row"><span class="id">${mode === "blind" || mode === "validate" ? "Case " + (i + 1) : s.id}</span><span>${right}</span></div>`;
       b.addEventListener("click", () => select(s));
       el.appendChild(b);
     });
@@ -90,10 +101,12 @@
 
   // ------------------------------------------------------------------ select slide
   function select(s) {
-    cur = s; selTile = -1; mapItem = null;
-    if (mode !== "blind") history.replaceState(null, "", "#" + s.id);
+    cur = s; selTile = -1; mapItem = null; heatItem = null; selReg = -1; drawing = false; stroke = null;
+    canvas.style.pointerEvents = "none"; canvas.style.cursor = "";
+    if (mode !== "blind" && mode !== "validate") history.replaceState(null, "", "#" + s.id);
     viewer.open({ tileSource: `data/${s.id}/slide.dzi` });
-    viewer.addOnceHandler("open", () => { if (layer !== "none" && revealed(s)) addMap(); redraw(); });
+    viewer.addOnceHandler("open", () => { if (mode === "validate") addHeat(); else if (layer !== "none" && revealed(s)) addMap(); redraw(); });
+    if (mode === "validate") openSecond();
     if (mode === "blind" && !revealed(s)) layer = "none";
     else if (mode !== "blind" && autoLayer) layer = s.pred;
     renderList(); renderPanel();
@@ -155,6 +168,7 @@
 
   function renderPanel() {
     const el = document.getElementById("panel"), s = cur;
+    if (mode === "validate") return renderValidate();
     if (!s) return;
     let html = "";
     if (mode === "blind" && !revealed(s)) {
@@ -232,6 +246,7 @@
     const item = viewer.world.getItemAt(0);
     if (!item || !cur) return;
     scaleBar(item);
+    if (mode === "validate") return drawRegions(item);
     if (!revealed(cur)) return;
     const P = (x, y) => item.imageToViewerElementCoordinates(new OpenSeadragon.Point(x, y));
     if (showRois) {
@@ -263,4 +278,340 @@
   document.getElementById("zin").onclick = () => viewer.viewport.zoomBy(1.6);
   document.getElementById("zout").onclick = () => viewer.viewport.zoomBy(1 / 1.6);
   document.getElementById("zhome").onclick = () => viewer.viewport.goHome();
+
+  // ================================================================== VALIDATION MODE
+  // The VExAI questionnaire: a pathologist judges the heatmap of each case (three questions),
+  // can outline the regions of interest the map missed, and leaves comments. Everything is kept
+  // in this browser and can be exported as CSV (answers) and GeoJSON (regions, QuPath format).
+  const VLABELS = [
+    { key: "high", name: "High attention", color: "#d62828" },
+    { key: "medium", name: "Medium attention", color: "#e9b000" },
+    { key: "low", name: "Low attention", color: "#2a9d55" },
+  ];
+  const VORDER = ["BRACS_1602", "BRACS_1842", "BRACS_1619", "BRACS_1955", "BRACS_301", "BRACS_1897", "BRACS_1906", "BRACS_1228"];
+  const vsave = () => localStorage.setItem(VSTORE, JSON.stringify(V));
+  const vans = s => (V.ans[s.id] = V.ans[s.id] || { q1: null, q2: null, q3: null, q4: null, comments: "", regions: [], done: false });
+  const wrap = document.querySelector(".viewer-wrap");
+
+  // heatmap: the LOCUS evidence map of the predicted class, recoloured blue → red
+  function jet(t) {
+    const stops = [[0, [49, 54, 149]], [0.25, [69, 117, 180]], [0.45, [116, 196, 118]], [0.65, [254, 224, 61]], [0.82, [244, 109, 67]], [1, [190, 20, 38]]];
+    for (let i = 1; i < stops.length; i++) {
+      if (t <= stops[i][0]) {
+        const [a, ca] = stops[i - 1], [b, cb] = stops[i], f = (t - a) / (b - a);
+        return ca.map((c, k) => Math.round(c + f * (cb[k] - c)));
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+  function heatURL(s) {
+    if (heatCache[s.id]) return Promise.resolve(heatCache[s.id]);
+    return new Promise(ok => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+        const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
+        for (let i = 0; i < p.length; i += 4) {
+          const a = p[i + 3];
+          if (!a) continue;
+          const [r, gg, b] = jet(a / 255);
+          p[i] = r; p[i + 1] = gg; p[i + 2] = b; p[i + 3] = 255;
+        }
+        g.putImageData(d, 0, 0);
+        ok(heatCache[s.id] = c.toDataURL());
+      };
+      img.src = `data/${s.id}/map_${s.pred}.png`;
+    });
+  }
+  function addHeat() {
+    const s = cur;
+    if (heatItem) { viewer.world.removeItem(heatItem); heatItem = null; }
+    heatURL(s).then(url => {
+      if (cur !== s || mode !== "validate") return;
+      viewer.addSimpleImage({ url, x: 0, y: 0, width: s.map_width, opacity: vView === "overlay" ? vOp : 0,
+        success: e => { if (cur === s && mode === "validate") heatItem = e.item; else viewer.world.removeItem(e.item); } });
+    });
+  }
+
+  // side-by-side view: a second viewer, locked to the first one
+  let syncing = false;
+  function ensureSecond() {
+    if (viewer2) return;
+    viewer2 = OpenSeadragon({ id: "viewer2", prefixUrl: "", showNavigationControl: false, maxZoomPixelRatio: 3,
+      visibilityRatio: 0.6, animationTime: 0.6, gestureSettingsMouse: { clickToZoom: false } });
+    const link = (a, b) => a.addHandler("viewport-change", () => {
+      if (syncing || !b.world.getItemCount()) return;
+      syncing = true;
+      b.viewport.zoomTo(a.viewport.getZoom(), null, true);
+      b.viewport.panTo(a.viewport.getCenter(), true);
+      syncing = false;
+    });
+    link(viewer, viewer2); link(viewer2, viewer);
+  }
+  function openSecond() {
+    if (vView !== "split" || !cur) return;
+    ensureSecond();
+    const s = cur;
+    heatItem2 = null;
+    viewer2.open({ tileSource: `data/${s.id}/slide.dzi` });
+    viewer2.addOnceHandler("open", () => {
+      heatURL(s).then(url => viewer2.addSimpleImage({ url, x: 0, y: 0, width: s.map_width, opacity: Math.max(vOp, 0.75),
+        success: e => { heatItem2 = e.item; syncing = true; viewer2.viewport.zoomTo(viewer.viewport.getZoom(), null, true); viewer2.viewport.panTo(viewer.viewport.getCenter(), true); syncing = false; } }));
+    });
+  }
+  function setView(v) {
+    vView = v;
+    wrap.classList.toggle("split", v === "split");
+    if (viewer.navigator) viewer.navigator.element.style.display = v === "split" ? "none" : "";
+    if (heatItem) heatItem.setOpacity(v === "overlay" ? vOp : 0);
+    if (v === "split") openSecond();
+    setTimeout(() => { viewer.forceResize && viewer.forceResize(); viewer2 && viewer2.forceResize && viewer2.forceResize(); redraw(); }, 30);
+    renderValidate();
+  }
+
+  function enterValidate() {
+    wrap.classList.add("validating");
+    if (mapItem) { viewer.world.removeItem(mapItem); mapItem = null; }
+    if (V.types && !V.finished) {
+      const next = list().find(s => !vans(s).done) || list()[0];
+      renderList();
+      if (next) { select(next); return; }
+    }
+    renderList(); renderValidate(); redraw();
+  }
+  function leaveValidate() {
+    wrap.classList.remove("validating", "split");
+    if (viewer.navigator) viewer.navigator.element.style.display = "";
+    if (heatItem) { viewer.world.removeItem(heatItem); heatItem = null; }
+    stopDrawing();
+    selReg = -1;
+    if (cur) setTimeout(() => select(cur), 0);
+  }
+
+  // ---------------------------------------------------------------- drawing regions
+  function startDrawing() {
+    drawing = true; stroke = null; selReg = -1;
+    canvas.style.pointerEvents = "auto"; canvas.style.cursor = "crosshair";
+    renderValidate(); redraw();
+  }
+  function stopDrawing() {
+    drawing = false; stroke = null;
+    canvas.style.pointerEvents = "none"; canvas.style.cursor = "";
+  }
+  const toImage = (ev) => {
+    const item = viewer.world.getItemAt(0), r = canvas.getBoundingClientRect();
+    const p = item.viewerElementToImageCoordinates(new OpenSeadragon.Point(ev.clientX - r.left, ev.clientY - r.top));
+    return [Math.round(p.x), Math.round(p.y)];
+  };
+  canvas.addEventListener("pointerdown", ev => {
+    if (!drawing || mode !== "validate") return;
+    ev.preventDefault(); canvas.setPointerCapture(ev.pointerId);
+    stroke = [toImage(ev)]; redraw();
+  });
+  canvas.addEventListener("pointermove", ev => {
+    if (!drawing || !stroke) return;
+    const p = toImage(ev), q = stroke[stroke.length - 1];
+    const item = viewer.world.getItemAt(0), zoom = item.viewportToImageZoom(viewer.viewport.getZoom(true));
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) * zoom >= 3) { stroke.push(p); redraw(); }
+  });
+  canvas.addEventListener("pointerup", () => {
+    if (!drawing || !stroke) return;
+    const a = vans(cur);
+    if (stroke.length >= 3) { a.regions.push({ pts: stroke, label: "high", comment: "" }); selReg = a.regions.length - 1; vsave(); }
+    stopDrawing(); renderValidate(); redraw();
+  });
+  canvas.addEventListener("wheel", ev => { if (drawing) { ev.preventDefault(); viewer.viewport.zoomBy(ev.deltaY < 0 ? 1.2 : 1 / 1.2); } }, { passive: false });
+  function inside(pt, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  }
+  viewer.addHandler("canvas-click", e => {
+    if (mode !== "validate" || drawing || !e.quick || !cur) return;
+    const item = viewer.world.getItemAt(0); if (!item) return;
+    const p = item.viewerElementToImageCoordinates(e.position), regs = vans(cur).regions;
+    const i = regs.map((r, k) => k).reverse().find(k => inside([p.x, p.y], regs[k].pts));
+    selReg = i === undefined ? -1 : i;
+    renderValidate(); redraw();
+  });
+  function drawRegions(item) {
+    if (!cur) return;
+    const P = (x, y) => item.imageToViewerElementCoordinates(new OpenSeadragon.Point(x, y));
+    const path = pts => { ctx.beginPath(); pts.forEach(([x, y], j) => { const p = P(x, y); j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); };
+    (V.ans[cur.id] ? V.ans[cur.id].regions : []).forEach((r, k) => {
+      const col = (VLABELS.find(l => l.key === r.label) || VLABELS[0]).color;
+      path(r.pts); ctx.closePath();
+      ctx.fillStyle = col + (k === selReg ? "40" : "22"); ctx.fill();
+      ctx.lineWidth = k === selReg ? 3.5 : 2.2; ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.stroke();
+      ctx.lineWidth = k === selReg ? 2.2 : 1.4; ctx.strokeStyle = col; ctx.stroke();
+      const c = P(r.pts[0][0], r.pts[0][1]);
+      ctx.font = "bold 12px system-ui"; ctx.fillStyle = "#fff"; ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 3;
+      ctx.strokeText("R" + (k + 1), c.x + 4, c.y - 4); ctx.fillText("R" + (k + 1), c.x + 4, c.y - 4);
+    });
+    if (stroke && stroke.length > 1) {
+      path(stroke); ctx.lineWidth = 2; ctx.strokeStyle = "#111"; ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
+
+  // ---------------------------------------------------------------- panel
+  const yesNo = (name, val) => `<div class="yn">${["yes", "no"].map(v =>
+    `<button class="ynb ${val === v ? "sel " + v : ""}" data-q="${name}" data-v="${v}">${v === "yes" ? "Yes" : "No"}</button>`).join("")}</div>`;
+  const pctBand = v => v == null ? "" : v <= 30 ? ["poor", "#d03b3b"] : v <= 60 ? ["partial", "#d39a00"] : v <= 85 ? ["good", "#1b8a5a"] : ["excellent", "#2a78d6"];
+  const complete = a => a.q1 && a.q2 && a.q3 != null && (a.q1 === "yes" || a.q4);
+
+  function renderValidate() {
+    const el = document.getElementById("panel"), leg = document.getElementById("legend");
+    leg.classList.add("hidden");
+    if (!V.types) return renderSetup(el);
+    if (V.finished) return renderSummary(el);
+    const s = cur;
+    if (!s || !V.order.includes(s.id)) { const f = list()[0]; if (f) select(f); return; }
+    const a = vans(s), k = list().indexOf(s) + 1, n = list().length, nDone = list().filter(x => vans(x).done).length;
+    const band = pctBand(a.q3);
+    leg.classList.remove("hidden");
+    leg.innerHTML = `<div>Heatmap · LOCUS evidence for <b>${GNAME[s.pred].toLowerCase()}</b></div>
+      <div class="ramp" style="background:linear-gradient(90deg,rgb(49,54,149),rgb(69,117,180),rgb(116,196,118),rgb(254,224,61),rgb(244,109,67),rgb(190,20,38))"></div>
+      <div class="ends"><span>low</span><span>high</span></div>`;
+    let html = `<h2>Case ${k} of ${n}</h2>
+      <div class="vprog"><div style="width:${(100 * nDone / n).toFixed(0)}%"></div></div>
+      <div class="muted">${nDone} of ${n} validated</div>
+      <h3>Case</h3>
+      <div class="kv"><span>Reference (BRACS)</span><span class="pill ${GROUP[s.label]}">${s.label}</span></div>
+      <div class="muted" style="text-align:right">${LNAME[s.label]}</div>
+      <div class="kv"><span>Model's answer</span><b>${GNAME[s.pred]}</b></div>
+      <h3>View</h3>
+      <div class="layers"><button class="layer ${vView === "overlay" ? "active" : ""}" data-view="overlay">Overlay</button>
+        <button class="layer ${vView === "split" ? "active" : ""}" data-view="split">Side by side</button></div>
+      ${vView === "overlay" ? `<div class="ctl"><span class="muted">Original</span><input type="range" id="vop" min="0" max="1" step="0.05" value="${vOp}"><span class="muted">Heatmap</span></div>` : ""}
+      <h3>Questions</h3>
+      <div class="q"><div class="qt">1. Does the heatmap correctly highlight the regions of interest?</div>${yesNo("q1", a.q1)}</div>
+      <div class="q"><div class="qt">2. Does the map mark irrelevant areas as regions of interest?</div>${yesNo("q2", a.q2)}</div>
+      <div class="q"><div class="qt">3. Roughly what percentage of the regions of interest did the model detect?</div>
+        <div class="ctl"><input type="range" id="q3" min="0" max="100" step="5" value="${a.q3 == null ? 50 : a.q3}" class="${a.q3 == null ? "unset" : ""}">
+        <b style="min-width:92px;text-align:right;color:${band ? band[1] : "var(--muted)"}">${a.q3 == null ? "not answered" : a.q3 + "% · " + band[0]}</b></div></div>`;
+    if (a.q1 === "no") {
+      html += `<div class="q"><div class="qt">4. Do you want to outline the regions of interest yourself?</div>${yesNo("q4", a.q4)}</div>`;
+    }
+    if (a.q1 === "no" && a.q4 === "yes") {
+      html += `<h3>Your regions</h3>
+        <button class="ghost ${drawing ? "on" : ""}" id="newreg">${drawing ? "Drawing… press, drag and release on the slide" : "＋ New region"}</button>
+        <p class="muted">Draw freehand on the slide. Click a region to select it. Use the mouse wheel to zoom.</p>
+        <div class="regs">${a.regions.map((r, i) => `<div class="reg ${i === selReg ? "sel" : ""}" data-r="${i}">
+          <div class="rh"><b>R${i + 1}</b>
+            <select data-rl="${i}">${VLABELS.map(l => `<option value="${l.key}" ${r.label === l.key ? "selected" : ""}>${l.name}</option>`).join("")}</select>
+            <button class="x" data-rd="${i}" title="Delete region">✕</button></div>
+          <input data-rc="${i}" placeholder="Comment on this region (optional)" value="${(r.comment || "").replace(/"/g, "&quot;")}">
+        </div>`).join("") || `<p class="muted">No regions yet.</p>`}</div>`;
+    }
+    html += `<h3>Comments</h3>
+      <textarea id="vcom" rows="3" placeholder="Anything else about this case: findings, artefacts, what the map misses…">${a.comments || ""}</textarea>
+      <div class="vnav"><button class="ghost" id="vprev" ${k === 1 ? "disabled" : ""}>← Previous</button>
+        <button class="primary" id="vnext" ${complete(a) ? "" : "disabled"}>${k === n ? "Save and finish" : "Save and next →"}</button></div>
+      <p class="muted">${complete(a) ? "" : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
+      <button class="ghost" id="vreset" style="margin-top:14px">New session</button>`;
+    el.innerHTML = html;
+
+    el.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+    const op = el.querySelector("#vop");
+    if (op) op.addEventListener("input", e => { vOp = +e.target.value; if (heatItem) heatItem.setOpacity(vOp); });
+    el.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
+      a[b.dataset.q] = b.dataset.v;
+      if (b.dataset.q === "q1" && b.dataset.v === "yes") a.q4 = null;
+      vsave(); renderValidate();
+    }));
+    const q3 = el.querySelector("#q3");
+    q3.addEventListener("input", e => {
+      a.q3 = +e.target.value; e.target.classList.remove("unset");
+      const bd = pctBand(a.q3), lab = e.target.nextElementSibling;
+      lab.textContent = a.q3 + "% · " + bd[0]; lab.style.color = bd[1];
+    });
+    q3.addEventListener("change", () => { vsave(); renderValidate(); });
+    const nr = el.querySelector("#newreg");
+    if (nr) nr.addEventListener("click", () => drawing ? (stopDrawing(), renderValidate(), redraw()) : startDrawing());
+    el.querySelectorAll("[data-r]").forEach(d => d.addEventListener("click", ev => {
+      if (ev.target.closest("select,input,button")) return;
+      selReg = +d.dataset.r; renderValidate(); redraw();
+    }));
+    el.querySelectorAll("[data-rl]").forEach(x => x.addEventListener("change", () => { a.regions[+x.dataset.rl].label = x.value; vsave(); redraw(); }));
+    el.querySelectorAll("[data-rc]").forEach(x => x.addEventListener("input", () => { a.regions[+x.dataset.rc].comment = x.value; vsave(); }));
+    el.querySelectorAll("[data-rd]").forEach(x => x.addEventListener("click", () => { a.regions.splice(+x.dataset.rd, 1); selReg = -1; vsave(); renderValidate(); redraw(); }));
+    el.querySelector("#vcom").addEventListener("input", e => { a.comments = e.target.value; vsave(); });
+    el.querySelector("#vprev").addEventListener("click", () => { stopDrawing(); select(list()[k - 2]); });
+    el.querySelector("#vnext").addEventListener("click", () => {
+      a.done = true; stopDrawing(); vsave();
+      if (k === n || list().every(x => vans(x).done)) { V.finished = true; vsave(); renderList(); renderValidate(); redraw(); }
+      else select(list().slice(k).find(x => !vans(x).done) || list().find(x => !vans(x).done));
+    });
+    el.querySelector("#vreset").addEventListener("click", () => {
+      if (!confirm("Start a new session? Your answers and regions in this browser will be deleted.")) return;
+      V = { types: null, order: [], ans: {}, finished: false }; vsave(); stopDrawing(); renderList(); renderValidate(); redraw();
+    });
+  }
+
+  function renderSetup(el) {
+    const n = t => VORDER.filter(id => { const s = slides.find(x => x.id === id); return s && GROUP[s.label] === t; }).length;
+    el.innerHTML = `<h2>Validate the heatmaps</h2>
+      <p class="muted">This is the questionnaire VExAI uses with pathologists. For each case you see the slide with the model's heatmap and answer three questions about it. If the map misses the lesion, you can outline the regions of interest yourself.</p>
+      <h3>Case types</h3>
+      ${["BT", "AT", "MT"].map(t => `<label class="chk"><input type="checkbox" data-t="${t}" checked>
+        <span class="pill ${t}">${GNAME[t]}</span> <span class="muted">${GSUB[t]} · ${n(t)} cases</span></label>`).join("")}
+      <button class="primary" id="vstart">Start validation</button>
+      <p class="muted" style="margin-top:12px">Your answers stay in this browser. At the end you can download them as CSV, and your regions as GeoJSON (QuPath format).</p>`;
+    el.querySelector("#vstart").addEventListener("click", () => {
+      const types = [...el.querySelectorAll("[data-t]")].filter(c => c.checked).map(c => c.dataset.t);
+      if (!types.length) return;
+      V = { types, order: VORDER.filter(id => { const s = slides.find(x => x.id === id); return s && types.includes(GROUP[s.label]); }), ans: {}, finished: false };
+      vsave(); renderList(); select(list()[0]);
+    });
+  }
+
+  function renderSummary(el) {
+    const L = list(), A = L.map(s => vans(s));
+    const cnt = (q, v) => A.filter(a => a[q] === v).length;
+    const pcts = A.map(a => a.q3).filter(v => v != null);
+    const mean = pcts.length ? Math.round(pcts.reduce((x, y) => x + y, 0) / pcts.length) : 0;
+    const nreg = A.reduce((x, a) => x + a.regions.length, 0);
+    el.innerHTML = `<h2>Session complete</h2><p class="muted">Thank you. This is what a validation session produces.</p>
+      <h3>Your answers</h3>
+      <div class="kv"><span>Cases validated</span><b>${A.filter(a => a.done).length} / ${L.length}</b></div>
+      <div class="kv"><span>Map highlights the regions of interest</span><b>${cnt("q1", "yes")} yes · ${cnt("q1", "no")} no</b></div>
+      <div class="kv"><span>Map marks irrelevant areas</span><b>${cnt("q2", "yes")} yes · ${cnt("q2", "no")} no</b></div>
+      <div class="kv"><span>Regions detected (mean)</span><b>${mean}%</b></div>
+      <div class="kv"><span>Regions you outlined</span><b>${nreg}</b></div>
+      <h3>Download</h3>
+      <button class="ghost" id="dcsv">Answers (CSV)</button> <button class="ghost" id="dgeo" ${nreg ? "" : "disabled"}>Regions (GeoJSON)</button>
+      <button class="primary" id="vagain" style="margin-top:16px">Review the cases again</button>
+      <button class="ghost" id="vnew" style="margin-top:8px">New session</button>`;
+    el.querySelector("#dcsv").addEventListener("click", () => download("vexai_validation.csv", toCSV(L), "text/csv"));
+    el.querySelector("#dgeo").addEventListener("click", () => download("vexai_regions.geojson", JSON.stringify(toGeoJSON(L), null, 1), "application/geo+json"));
+    el.querySelector("#vagain").addEventListener("click", () => { V.finished = false; vsave(); renderList(); select(L[0]); });
+    el.querySelector("#vnew").addEventListener("click", () => { V = { types: null, order: [], ans: {}, finished: false }; vsave(); renderList(); renderValidate(); redraw(); });
+  }
+  function toCSV(L) {
+    const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const head = ["case", "slide", "reference_label", "model_answer", "q1_map_highlights_regions", "q2_map_marks_irrelevant_areas",
+                  "q3_percent_detected", "q4_wants_to_outline", "n_regions", "comments"];
+    const rows = L.map((s, i) => { const a = vans(s); return [i + 1, s.id, s.label, GNAME[s.pred], a.q1, a.q2, a.q3, a.q4, a.regions.length, a.comments].map(q).join(","); });
+    return [head.join(","), ...rows].join("\n");
+  }
+  function toGeoJSON(L) {
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const features = [];
+    L.forEach(s => vans(s).regions.forEach((r, i) => {
+      const lab = VLABELS.find(l => l.key === r.label) || VLABELS[0];
+      features.push({ type: "Feature", id: `${s.id}_R${i + 1}`,
+        geometry: { type: "Polygon", coordinates: [[...r.pts, r.pts[0]]] },
+        properties: { objectType: "annotation", slide: s.id, classification: { name: lab.name, color: rgb(lab.color) }, comment: r.comment || "" } });
+    }));
+    return { type: "FeatureCollection", features };
+  }
+  function download(name, text, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
 })();
