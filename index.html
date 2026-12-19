@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VExAI · LOCUS breast lesion maps (research demo)</title>
+<meta name="description" content="Interactive research demo: LOCUS lesion maps on public BRACS whole-slide images, with a blind review mode.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo">VExAI</span>
+    <span class="sub">LOCUS lesion maps on breast whole-slide images</span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-mode="explore" role="tab">Explore</button>
+    <button class="tab" data-mode="blind" role="tab">Blind review</button>
+    <button class="tab" data-mode="about" role="tab">About</button>
+  </nav>
+  <span class="flag">Research prototype · not for diagnosis</span>
+</header>
+
+<main id="workspace">
+  <aside class="slides" id="slideList" aria-label="Slides"></aside>
+
+  <section class="viewer-wrap">
+    <div id="viewer"></div>
+    <canvas id="overlay"></canvas>
+    <div class="scalebar" id="scalebar"><div class="bar"></div><span></span></div>
+    <div class="zoombtns">
+      <button id="zin" title="Zoom in">+</button>
+      <button id="zout" title="Zoom out">−</button>
+      <button id="zhome" title="Whole slide">⤢</button>
+    </div>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <aside class="panel" id="panel"></aside>
+</main>
+
+<section id="about" class="about hidden">
+  <div class="about-inner">
+    <h1>What you are looking at</h1>
+    <p>Eight breast biopsy slides from the official <b>test set</b> of the public BRACS dataset, shown at about 1&nbsp;µm per pixel, with the maps of <b>LOCUS</b> (Lesion-Oriented Classification Using Subtype evidence). LOCUS sorts a whole-slide image into benign (pathological benign, usual ductal hyperplasia), atypical (flat epithelial atypia, atypical ductal hyperplasia) or malignant (ductal carcinoma in situ, invasive carcinoma) lesions, and says <i>where</i> the evidence is.</p>
+
+    <h2>How the maps are made</h2>
+    <p>Each slide is cut into tiles of about 113&nbsp;µm at 20× magnification. Every tile goes through the pathology foundation model Virchow2 and then through two small heads of LOCUS:</p>
+    <ul>
+      <li><b>Lesion gate</b>: how likely the tile is part of a lesion at all (as opposed to stroma, fat or normal tissue).</li>
+      <li><b>Subtype evidence</b>: for tiles that are lesion, how benign, atypical or malignant they look. The class maps show gate × subtype probability, so a tile is only coloured when it is both lesion and of that class. The same colour scale is used on every slide: transparent below 0.1, full colour from 0.6.</li>
+    </ul>
+    <p>The slide label comes from pooling the tile evidence. During training LOCUS used the slide labels and the regions the pathologists annotated (outlined here); at test time it sees only the image. The maps are pre-computed: nothing runs in your browser, and no image leaves it.</p>
+
+    <h2>How the slides were chosen</h2>
+    <p>By a rule fixed before looking at the maps: for each of the six lesion types, the test slide LOCUS classifies correctly with the highest probability. Two more slides were chosen beforehand because pathologists had discussed them with us, and LOCUS gets both wrong, so you can see what its errors look like. These are illustrative cases, not a performance estimate.</p>
+
+    <h2>Read more</h2>
+    <ul>
+      <li>Where slide-level classifiers fail on atypical lesions, and why: <a href="https://arxiv.org/abs/2611.19630" target="_blank" rel="noopener">arXiv:2611.19630</a>.</li>
+    </ul>
+
+    <h2>Blind review mode</h2>
+    <p>VExAI started as a tool for pathologists to judge model explanations without being biased by the label. In <i>Blind review</i>, the label, the prediction and the maps are hidden until you make your own call; then everything is revealed. Your answers stay in your browser (local storage).</p>
+
+    <h2>Credits and licences</h2>
+    <ul>
+      <li><b>Images</b>: BRACS dataset. Brancati N. et al. <i>BRACS: A Dataset for BReAst Carcinoma Subtyping in H&amp;E Histology Images</i>. Database, 2022, baac093. Licensed under <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>; shown here for non-commercial research demonstration, downsampled to image tiles with the model maps overlaid.</li>
+      <li><b>Features</b>: Virchow2 (Paige), licensed CC-BY-NC-ND 4.0 for non-commercial research. The model is not distributed here; only pre-computed research outputs are shown.</li>
+      <li><b>Viewer</b>: OpenSeadragon (BSD-3-Clause).</li>
+      <li>LOCUS: N. Hernandez, A. M. Anniciello, F. Feroce, G. Scognamiglio, D. Riccio, S. Giugliano, G. Sannino, M. Frucci, I. Rojas, F. M. Ortuño, N. Brancati (University of Granada; ICAR-CNR; Fondazione Pascale). Manuscript in preparation.</li>
+    </ul>
+    <p class="warn">This is a research prototype. It is not a medical device and must not be used for diagnosis.</p>
+    <p class="by">Demo by <b>Nerea Hernández Carpintero</b> · <a href="https://github.com/NereaHdez" target="_blank" rel="noopener">GitHub</a> · <a href="https://orcid.org/0009-0009-4150-1585" target="_blank" rel="noopener">ORCID</a></p>
+  </div>
+</section>
+
+<script src="vendor/openseadragon.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
