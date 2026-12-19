@@ -27,9 +27,9 @@
   let layer = "none", autoLayer = true, opacity = 0.4, showRois = true, selTile = -1, mapItem = null;
   let answers = JSON.parse(localStorage.getItem(STORE) || "{}");
   // validation mode (the VExAI questionnaire): session, answers and drawn regions, kept in this browser
-  const VSTORE = "vexai_demo_validation_v1";
+  const VSTORE = "vexai_demo_validation_v2";
   let V = JSON.parse(localStorage.getItem(VSTORE) || "null") || { types: null, order: [], ans: {}, finished: false };
-  let vView = "overlay", vOp = 0.55, drawing = false, stroke = null, selReg = -1, heatItem = null, heatItem2 = null, viewer2 = null;
+  let vView = "overlay", vOp = 0.5, drawing = false, stroke = null, selReg = -1, heatItem = null, heatItem2 = null, viewer2 = null;
   const heatCache = {};
 
   OpenSeadragon.setImageFormatsSupported({ webp: true });
@@ -310,14 +310,16 @@
     return new Promise(ok => {
       const img = new Image();
       img.onload = () => {
-        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
-        const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+        // upsample x3 with smoothing so the 4-px tile grid reads as a field, then colour blue → red
+        const S = 3, c = document.createElement("canvas"); c.width = img.width * S; c.height = img.height * S;
+        const g = c.getContext("2d"); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(img, 0, 0, c.width, c.height);
         const d = g.getImageData(0, 0, c.width, c.height), p = d.data;
         for (let i = 0; i < p.length; i += 4) {
           const a = p[i + 3];
-          if (!a) continue;
+          if (a < 26) { p[i + 3] = 0; continue; }            // below ~0.15: transparent, so the tissue stays visible
           const [r, gg, b] = jet(a / 255);
-          p[i] = r; p[i + 1] = gg; p[i + 2] = b; p[i + 3] = 255;
+          p[i] = r; p[i + 1] = gg; p[i + 2] = b; p[i + 3] = Math.min(255, 90 + a);
         }
         g.putImageData(d, 0, 0);
         ok(heatCache[s.id] = c.toDataURL());
@@ -328,6 +330,7 @@
   function addHeat() {
     const s = cur;
     if (heatItem) { viewer.world.removeItem(heatItem); heatItem = null; }
+    if (!V.types || V.finished) return;                     // no map on the start and summary screens
     heatURL(s).then(url => {
       if (cur !== s || mode !== "validate") return;
       viewer.addSimpleImage({ url, x: 0, y: 0, width: s.map_width, opacity: vView === "overlay" ? vOp : 0,
@@ -460,8 +463,11 @@
 
   // ---------------------------------------------------------------- panel
   const yesNo = (name, val) => `<div class="yn">${["yes", "no"].map(v =>
-    `<button class="ynb ${val === v ? "sel " + v : ""}" data-q="${name}" data-v="${v}">${v === "yes" ? "Yes" : "No"}</button>`).join("")}</div>`;
-  const pctBand = v => v == null ? "" : v <= 30 ? ["poor", "#d03b3b"] : v <= 60 ? ["partial", "#d39a00"] : v <= 85 ? ["good", "#1b8a5a"] : ["excellent", "#2a78d6"];
+    `<button class="ynb ${val === v ? "sel" : ""}" data-q="${name}" data-v="${v}">${v === "yes" ? "Yes" : "No"}</button>`).join("")}</div>`;
+  // question 3 uses the four ranges of the VExAI manual
+  const BANDS = [{ k: "0-30", t: "Poor" }, { k: "31-60", t: "Partial" }, { k: "61-85", t: "Good" }, { k: "86-100", t: "Excellent" }];
+  const bands = val => `<div class="bands">${BANDS.map(b =>
+    `<button class="bandb ${val === b.k ? "sel" : ""}" data-q="q3" data-v="${b.k}">${b.k}%<small>${b.t}</small></button>`).join("")}</div>`;
   const complete = a => a.q1 && a.q2 && a.q3 != null && (a.q1 === "yes" || a.q4);
 
   function renderValidate() {
@@ -473,31 +479,26 @@
     const s = cur;
     if (!s || !V.order.includes(s.id)) { const f = list()[0]; if (f) select(f); return; }
     const a = vans(s), k = list().indexOf(s) + 1, n = list().length, nDone = list().filter(x => vans(x).done).length;
-    const band = pctBand(a.q3);
     leg.classList.remove("hidden");
-    leg.innerHTML = `<div>Heatmap · LOCUS evidence for <b>${GNAME[s.pred].toLowerCase()}</b></div>
+    leg.innerHTML = `<div>LOCUS evidence for <b>${GNAME[s.pred].toLowerCase()}</b></div>
       <div class="ramp" style="background:linear-gradient(90deg,rgb(49,54,149),rgb(69,117,180),rgb(116,196,118),rgb(254,224,61),rgb(244,109,67),rgb(190,20,38))"></div>
       <div class="ends"><span>low</span><span>high</span></div>`;
     syncChrome(k, n, nDone, a);
-    let html = `<div class="vhead"><span class="vk">${k}/${n}</span><span class="vcls ${GROUP[s.label]}">${GNAME[GROUP[s.label]]}</span></div>
-      <h3>Case</h3>
-      <div class="kv"><span>Reference (BRACS)</span><span class="pill ${GROUP[s.label]}">${s.label}</span></div>
-      <div class="muted" style="text-align:right">${LNAME[s.label]}</div>
-      <div class="kv"><span>Model's answer</span><b>${GNAME[s.pred]}</b></div>
+    let html = `<div class="vhead"><h2>Case ${k} of ${n}</h2>${a.done ? `<span class="vdone">✓ validated</span>` : ""}</div>
+      <div class="vdx"><div><div class="lab">Diagnosis (BRACS)</div><div class="nm">${LNAME[s.label]}</div></div><span class="pill ${GROUP[s.label]}">${s.label}</span></div>
+      <div class="vmapnote">The heatmap shows where LOCUS found evidence for <b>${GNAME[s.pred].toLowerCase()}</b>, the class it predicted.</div>
       <h3>Questions</h3>
-      <div class="q"><div class="qt">1. Does the heatmap correctly highlight the regions of interest?</div>${yesNo("q1", a.q1)}</div>
-      <div class="q"><div class="qt">2. Does the map mark irrelevant areas as regions of interest?</div>${yesNo("q2", a.q2)}</div>
-      <div class="q"><div class="qt">3. Roughly what percentage of the regions of interest did the model detect?</div>
-        <div class="ctl"><input type="range" id="q3" min="0" max="100" step="5" value="${a.q3 == null ? 50 : a.q3}" class="${a.q3 == null ? "unset" : ""}">
-        <b style="min-width:92px;text-align:right;color:${band ? band[1] : "var(--muted)"}">${a.q3 == null ? "not answered" : a.q3 + "% · " + band[0]}</b></div></div>`;
+      <div class="q"><div class="qt"><span class="qn">1</span>Does the heatmap correctly highlight the regions of interest?</div>${yesNo("q1", a.q1)}</div>
+      <div class="q"><div class="qt"><span class="qn">2</span>Does the map mark irrelevant areas as regions of interest?</div>${yesNo("q2", a.q2)}</div>
+      <div class="q"><div class="qt"><span class="qn">3</span>What share of the regions of interest did the model detect?</div>${bands(a.q3)}</div>`;
     if (a.q1 === "no") {
-      html += `<div class="q"><div class="qt">4. Do you want to outline the regions of interest yourself?</div>${yesNo("q4", a.q4)}</div>`;
+      html += `<div class="q"><div class="qt"><span class="qn">4</span>Do you want to outline the regions of interest yourself?</div>${yesNo("q4", a.q4)}</div>`;
     }
     if (a.q1 === "no" && a.q4 === "yes") {
       html += `<h3>Your regions</h3>
-        <p class="muted">${drawing ? "<b>Drawing:</b> press, drag and release on the slide." : "Press <b>+ New region</b> on the left, then draw freehand on the slide. Click a region to select it."}</p>
+        <p class="muted">${drawing ? "<b>Drawing:</b> press, drag and release on the slide." : "Press <b>New region</b> (pencil, left of the slide) and draw freehand. Click a region to select it."}</p>
         <div class="regs">${a.regions.map((r, i) => `<div class="reg ${i === selReg ? "sel" : ""}" data-r="${i}">
-          <div class="rh"><b>R${i + 1}</b>
+          <div class="rh"><span class="rsw" style="background:${(VLABELS.find(l => l.key === r.label) || VLABELS[0]).color}"></span><b>R${i + 1}</b>
             <select data-rl="${i}">${VLABELS.map(l => `<option value="${l.key}" ${r.label === l.key ? "selected" : ""}>${l.name}</option>`).join("")}</select>
             <button class="x" data-rd="${i}" title="Delete region">✕</button></div>
           <input data-rc="${i}" placeholder="Comment on this region (optional)" value="${(r.comment || "").replace(/"/g, "&quot;")}">
@@ -505,8 +506,8 @@
     }
     html += `<h3>Comments</h3>
       <textarea id="vcom" rows="3" placeholder="Anything else about this case: findings, artefacts, what the map misses…">${a.comments || ""}</textarea>
-      <p class="muted">${complete(a) ? "Saved. Use <b>Next</b> below to go on." : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
-      <button class="ghost" id="vreset" style="margin-top:14px">New session</button>`;
+      <p class="muted">${complete(a) ? "Answers saved in this browser." : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
+      <button class="ghost" id="vreset" style="margin-top:10px">New session</button>`;
     el.innerHTML = html;
 
     el.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
@@ -514,18 +515,11 @@
       if (b.dataset.q === "q1" && b.dataset.v === "yes") a.q4 = null;
       vsave(); renderValidate();
     }));
-    const q3 = el.querySelector("#q3");
-    q3.addEventListener("input", e => {
-      a.q3 = +e.target.value; e.target.classList.remove("unset");
-      const bd = pctBand(a.q3), lab = e.target.nextElementSibling;
-      lab.textContent = a.q3 + "% · " + bd[0]; lab.style.color = bd[1];
-    });
-    q3.addEventListener("change", () => { vsave(); renderValidate(); });
     el.querySelectorAll("[data-r]").forEach(d => d.addEventListener("click", ev => {
       if (ev.target.closest("select,input,button")) return;
       selReg = +d.dataset.r; renderValidate(); redraw();
     }));
-    el.querySelectorAll("[data-rl]").forEach(x => x.addEventListener("change", () => { a.regions[+x.dataset.rl].label = x.value; vsave(); redraw(); }));
+    el.querySelectorAll("[data-rl]").forEach(x => x.addEventListener("change", () => { a.regions[+x.dataset.rl].label = x.value; vsave(); renderValidate(); redraw(); }));
     el.querySelectorAll("[data-rc]").forEach(x => x.addEventListener("input", () => { a.regions[+x.dataset.rc].comment = x.value; vsave(); }));
     el.querySelectorAll("[data-rd]").forEach(x => x.addEventListener("click", () => { a.regions.splice(+x.dataset.rd, 1); selReg = -1; vsave(); renderValidate(); redraw(); }));
     el.querySelector("#vcom").addEventListener("input", e => { a.comments = e.target.value; vsave(); });
@@ -548,8 +542,10 @@
   viewer.addHandler("zoom", syncZoom);
   viewer.addHandler("open", syncZoom);
   function syncChrome(k, n, nDone, a) {
-    $("vb-k").textContent = k; $("vb-n").textContent = n;
-    $("vb-fill").style.width = (100 * nDone / n).toFixed(0) + "%"; $("vb-ppct").textContent = Math.round(100 * nDone / n) + "%";
+    const L = list();
+    $("vb-cases").innerHTML = L.map((x, i) => `<button class="vb-dot ${vans(x).done ? "done" : ""} ${x === cur ? "cur" : ""}" data-i="${i}" title="Case ${i + 1}${vans(x).done ? " · validated" : ""}"></button>`).join("");
+    $("vb-cases").querySelectorAll("[data-i]").forEach(b => b.addEventListener("click", () => { stopDrawing(); select(L[+b.dataset.i]); }));
+    $("vb-count").textContent = `${nDone} of ${n} validated`;
     $("vb-prev").disabled = k === 1;
     $("vb-next").disabled = !complete(a);
     $("vb-next").textContent = k === n ? "Finish" : "Next →";
@@ -560,8 +556,7 @@
     const canDraw = a.q1 === "no" && a.q4 === "yes";
     $("vr-new").classList.toggle("hidden", !canDraw);
     $("vr-new").classList.toggle("on", drawing);
-    $("vr-new").textContent = drawing ? "Drawing…" : "+ New region";
-    $("vr-orig").querySelector(".vr-circ").style.backgroundImage = cur ? `url(data/${cur.id}/top_0.webp)` : "";
+    $("vr-new-l").textContent = drawing ? "Drawing…" : "New region";
   }
   const setOp = v => { vOp = v; if (vView !== "overlay") return setView("overlay"); if (heatItem) heatItem.setOpacity(vOp); renderValidate(); };
   $("vr-blend").addEventListener("input", e => { vOp = +e.target.value; if (heatItem) heatItem.setOpacity(vOp); });
@@ -603,17 +598,18 @@
 
   function renderSummary(el) {
     document.body.classList.add("vsetup");
+    if (heatItem) { viewer.world.removeItem(heatItem); heatItem = null; }
     const L = list(), A = L.map(s => vans(s));
     const cnt = (q, v) => A.filter(a => a[q] === v).length;
-    const pcts = A.map(a => a.q3).filter(v => v != null);
-    const mean = pcts.length ? Math.round(pcts.reduce((x, y) => x + y, 0) / pcts.length) : 0;
+    const nb = BANDS.map(b => A.filter(a => a.q3 === b.k).length), mx = Math.max(1, ...nb);
     const nreg = A.reduce((x, a) => x + a.regions.length, 0);
     el.innerHTML = `<h2>Session complete</h2><p class="muted">Thank you. This is what a validation session produces.</p>
       <h3>Your answers</h3>
-      <div class="kv"><span>Cases validated</span><b>${A.filter(a => a.done).length} / ${L.length}</b></div>
-      <div class="kv"><span>Map highlights the regions of interest</span><b>${cnt("q1", "yes")} yes · ${cnt("q1", "no")} no</b></div>
-      <div class="kv"><span>Map marks irrelevant areas</span><b>${cnt("q2", "yes")} yes · ${cnt("q2", "no")} no</b></div>
-      <div class="kv"><span>Regions detected (mean)</span><b>${mean}%</b></div>
+      <div class="kv"><span>Cases validated</span><b>${A.filter(a => a.done).length} of ${L.length}</b></div>
+      <div class="sq"><span class="qn">1</span>Map highlights the regions of interest<div class="yn2"><span>Yes <b>${cnt("q1", "yes")}</b></span><span>No <b>${cnt("q1", "no")}</b></span></div></div>
+      <div class="sq"><span class="qn">2</span>Map marks irrelevant areas<div class="yn2"><span>Yes <b>${cnt("q2", "yes")}</b></span><span>No <b>${cnt("q2", "no")}</b></span></div></div>
+      <div class="sq"><span class="qn">3</span>Share of the regions detected
+        ${BANDS.map((b, i) => `<div class="sbar"><span>${b.k}%</span><i style="width:${(100 * nb[i] / mx).toFixed(0)}%"></i><b>${nb[i]}</b></div>`).join("")}</div>
       <div class="kv"><span>Regions you outlined</span><b>${nreg}</b></div>
       <h3>Download</h3>
       <button class="ghost" id="dcsv">Answers (CSV)</button> <button class="ghost" id="dgeo" ${nreg ? "" : "disabled"}>Regions (GeoJSON)</button>
