@@ -41,9 +41,9 @@
       <button class="vr-btn" id="vr-split" title="Original and heatmap side by side">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg><small>Side by side</small></button>
       <div class="vr-sep"></div>
-      <button class="vr-btn" id="vr-orig" title="Original only"><span class="vr-sw orig"></span><small>Original</small></button>
+      <button class="vr-btn vr-img" id="vr-orig" title="Original only"><img src="img/original.png" alt=""><small>Original</small></button>
       <input type="range" id="vr-blend" min="0" max="1" step="0.05" title="Original ↔ heatmap">
-      <button class="vr-btn" id="vr-map" title="Heatmap at full strength"><span class="vr-sw map"></span><small>Map</small></button>
+      <button class="vr-btn vr-img" id="vr-map" title="Heatmap at full strength"><img src="img/map.png" alt=""><small>Map</small></button>
       <button class="vr-btn draw hidden" id="vr-new" title="Outline a region of interest">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1 11-11-3-3L5 16l-1 4z"/><path d="M14 6l3 3"/></svg><small id="vr-new-l">New region</small></button>
     </div>
@@ -56,7 +56,6 @@
     <span class="vb-sp"></span>
     <span class="vb-cases" id="vb-cases"></span><span class="vb-count" id="vb-count"></span>
     <span class="vb-sp"></span>
-    <button class="vb-nav" id="vb-prev">← Previous</button><button class="vb-nav pri" id="vb-next">Next →</button>
   </div>
 </main>
 

@@ -506,13 +506,18 @@
     }
     html += `<h3>Comments</h3>
       <textarea id="vcom" rows="3" placeholder="Anything else about this case: findings, artefacts, what the map misses…">${a.comments || ""}</textarea>
-      <p class="muted">${complete(a) ? "Answers saved in this browser." : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
-      <button class="ghost" id="vreset" style="margin-top:10px">New session</button>`;
+      ${complete(a)
+        ? (list().every(x => vans(x).done)
+            ? `<button class="primary" id="vfinish">Finish and see the summary</button>`
+            : `<button class="primary" id="vgo">Next case →</button>`)
+        : `<p class="muted">Answer questions 1 to 3${a.q1 === "no" ? " and 4" : ""} to validate this case.</p>`}
+      <button class="ghost" id="vreset" style="margin-top:12px">New session</button>`;
     el.innerHTML = html;
 
     el.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
       a[b.dataset.q] = b.dataset.v;
       if (b.dataset.q === "q1" && b.dataset.v === "yes") a.q4 = null;
+      a.done = !!complete(a);
       vsave(); renderValidate();
     }));
     el.querySelectorAll("[data-r]").forEach(d => d.addEventListener("click", ev => {
@@ -523,6 +528,8 @@
     el.querySelectorAll("[data-rc]").forEach(x => x.addEventListener("input", () => { a.regions[+x.dataset.rc].comment = x.value; vsave(); }));
     el.querySelectorAll("[data-rd]").forEach(x => x.addEventListener("click", () => { a.regions.splice(+x.dataset.rd, 1); selReg = -1; vsave(); renderValidate(); redraw(); }));
     el.querySelector("#vcom").addEventListener("input", e => { a.comments = e.target.value; vsave(); });
+    const go = el.querySelector("#vgo"); if (go) go.addEventListener("click", nextCase);
+    const fin = el.querySelector("#vfinish"); if (fin) fin.addEventListener("click", finishSession);
     el.querySelector("#vreset").addEventListener("click", () => {
       if (!confirm("Start a new session? Your answers and regions in this browser will be deleted.")) return;
       V = { types: null, order: [], ans: {}, finished: false }; vsave(); stopDrawing(); renderList(); renderValidate(); redraw();
@@ -546,9 +553,6 @@
     $("vb-cases").innerHTML = L.map((x, i) => `<button class="vb-dot ${vans(x).done ? "done" : ""} ${x === cur ? "cur" : ""}" data-i="${i}" title="Case ${i + 1}${vans(x).done ? " · validated" : ""}"></button>`).join("");
     $("vb-cases").querySelectorAll("[data-i]").forEach(b => b.addEventListener("click", () => { stopDrawing(); select(L[+b.dataset.i]); }));
     $("vb-count").textContent = `${nDone} of ${n} validated`;
-    $("vb-prev").disabled = k === 1;
-    $("vb-next").disabled = !complete(a);
-    $("vb-next").textContent = k === n ? "Finish" : "Next →";
     $("vr-blend").value = vOp; $("vr-blend").disabled = vView === "split";
     $("vr-split").classList.toggle("on", vView === "split");
     $("vr-orig").classList.toggle("on", vView === "overlay" && vOp === 0);
@@ -569,14 +573,12 @@
   $("vb-zout").addEventListener("click", () => viewer.viewport.zoomBy(1 / 1.5));
   $("vb-reset").addEventListener("click", () => viewer.viewport.goHome());
   $("vb-zoom").addEventListener("input", e => viewer.viewport.zoomTo(ZMIN() * Math.pow(ZMAX() / ZMIN(), +e.target.value)));
-  $("vb-prev").addEventListener("click", () => { const k = list().indexOf(cur); stopDrawing(); if (k > 0) select(list()[k - 1]); });
-  $("vb-next").addEventListener("click", () => {
-    const L = list(), k = L.indexOf(cur) + 1, a = vans(cur);
-    if (!complete(a)) return;
-    a.done = true; stopDrawing(); vsave();
-    if (k === L.length || L.every(x => vans(x).done)) { V.finished = true; vsave(); renderList(); renderValidate(); redraw(); }
-    else select(L.slice(k).find(x => !vans(x).done) || L.find(x => !vans(x).done));
-  });
+  function nextCase() {
+    const L = list(), k = L.indexOf(cur) + 1;
+    stopDrawing();
+    select(L.slice(k).find(x => !vans(x).done) || L.find(x => !vans(x).done) || L[k % L.length]);
+  }
+  function finishSession() { stopDrawing(); V.finished = true; vsave(); renderList(); renderValidate(); redraw(); }
 
   function renderSetup(el) {
     document.body.classList.add("vsetup");
