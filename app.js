@@ -47,6 +47,7 @@
     const want = decodeURIComponent((location.hash || "").slice(1));
     renderList();
     select(slides.find(s => s.id === want) || slides[0]);
+    if (!want) setMode("validate");   // the demo opens on the validation questionnaire
   });
   window.addEventListener("hashchange", () => {
     const s = slides.find(x => x.id === decodeURIComponent(location.hash.slice(1)));
@@ -371,7 +372,7 @@
   }
 
   function enterValidate() {
-    wrap.classList.add("validating");
+    wrap.classList.add("validating"); document.body.classList.add("validating");
     if (mapItem) { viewer.world.removeItem(mapItem); mapItem = null; }
     if (V.types && !V.finished) {
       const next = list().find(s => !vans(s).done) || list()[0];
@@ -381,7 +382,7 @@
     renderList(); renderValidate(); redraw();
   }
   function leaveValidate() {
-    wrap.classList.remove("validating", "split");
+    wrap.classList.remove("validating", "split"); document.body.classList.remove("validating", "vsetup");
     if (viewer.navigator) viewer.navigator.element.style.display = "";
     if (heatItem) { viewer.world.removeItem(heatItem); heatItem = null; }
     stopDrawing();
@@ -466,6 +467,7 @@
   function renderValidate() {
     const el = document.getElementById("panel"), leg = document.getElementById("legend");
     leg.classList.add("hidden");
+    document.body.classList.remove("vsetup");
     if (!V.types) return renderSetup(el);
     if (V.finished) return renderSummary(el);
     const s = cur;
@@ -476,17 +478,12 @@
     leg.innerHTML = `<div>Heatmap · LOCUS evidence for <b>${GNAME[s.pred].toLowerCase()}</b></div>
       <div class="ramp" style="background:linear-gradient(90deg,rgb(49,54,149),rgb(69,117,180),rgb(116,196,118),rgb(254,224,61),rgb(244,109,67),rgb(190,20,38))"></div>
       <div class="ends"><span>low</span><span>high</span></div>`;
-    let html = `<h2>Case ${k} of ${n}</h2>
-      <div class="vprog"><div style="width:${(100 * nDone / n).toFixed(0)}%"></div></div>
-      <div class="muted">${nDone} of ${n} validated</div>
+    syncChrome(k, n, nDone, a);
+    let html = `<div class="vhead"><span class="vk">${k}/${n}</span><span class="vcls ${GROUP[s.label]}">${GNAME[GROUP[s.label]]}</span></div>
       <h3>Case</h3>
       <div class="kv"><span>Reference (BRACS)</span><span class="pill ${GROUP[s.label]}">${s.label}</span></div>
       <div class="muted" style="text-align:right">${LNAME[s.label]}</div>
       <div class="kv"><span>Model's answer</span><b>${GNAME[s.pred]}</b></div>
-      <h3>View</h3>
-      <div class="layers"><button class="layer ${vView === "overlay" ? "active" : ""}" data-view="overlay">Overlay</button>
-        <button class="layer ${vView === "split" ? "active" : ""}" data-view="split">Side by side</button></div>
-      ${vView === "overlay" ? `<div class="ctl"><span class="muted">Original</span><input type="range" id="vop" min="0" max="1" step="0.05" value="${vOp}"><span class="muted">Heatmap</span></div>` : ""}
       <h3>Questions</h3>
       <div class="q"><div class="qt">1. Does the heatmap correctly highlight the regions of interest?</div>${yesNo("q1", a.q1)}</div>
       <div class="q"><div class="qt">2. Does the map mark irrelevant areas as regions of interest?</div>${yesNo("q2", a.q2)}</div>
@@ -498,8 +495,7 @@
     }
     if (a.q1 === "no" && a.q4 === "yes") {
       html += `<h3>Your regions</h3>
-        <button class="ghost ${drawing ? "on" : ""}" id="newreg">${drawing ? "Drawing… press, drag and release on the slide" : "＋ New region"}</button>
-        <p class="muted">Draw freehand on the slide. Click a region to select it. Use the mouse wheel to zoom.</p>
+        <p class="muted">${drawing ? "<b>Drawing:</b> press, drag and release on the slide." : "Press <b>+ New region</b> on the left, then draw freehand on the slide. Click a region to select it."}</p>
         <div class="regs">${a.regions.map((r, i) => `<div class="reg ${i === selReg ? "sel" : ""}" data-r="${i}">
           <div class="rh"><b>R${i + 1}</b>
             <select data-rl="${i}">${VLABELS.map(l => `<option value="${l.key}" ${r.label === l.key ? "selected" : ""}>${l.name}</option>`).join("")}</select>
@@ -509,15 +505,10 @@
     }
     html += `<h3>Comments</h3>
       <textarea id="vcom" rows="3" placeholder="Anything else about this case: findings, artefacts, what the map misses…">${a.comments || ""}</textarea>
-      <div class="vnav"><button class="ghost" id="vprev" ${k === 1 ? "disabled" : ""}>← Previous</button>
-        <button class="primary" id="vnext" ${complete(a) ? "" : "disabled"}>${k === n ? "Save and finish" : "Save and next →"}</button></div>
-      <p class="muted">${complete(a) ? "" : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
+      <p class="muted">${complete(a) ? "Saved. Use <b>Next</b> below to go on." : "Answer questions 1 to 3" + (a.q1 === "no" ? " and 4" : "") + " to continue."}</p>
       <button class="ghost" id="vreset" style="margin-top:14px">New session</button>`;
     el.innerHTML = html;
 
-    el.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
-    const op = el.querySelector("#vop");
-    if (op) op.addEventListener("input", e => { vOp = +e.target.value; if (heatItem) heatItem.setOpacity(vOp); });
     el.querySelectorAll("[data-q]").forEach(b => b.addEventListener("click", () => {
       a[b.dataset.q] = b.dataset.v;
       if (b.dataset.q === "q1" && b.dataset.v === "yes") a.q4 = null;
@@ -530,8 +521,6 @@
       lab.textContent = a.q3 + "% · " + bd[0]; lab.style.color = bd[1];
     });
     q3.addEventListener("change", () => { vsave(); renderValidate(); });
-    const nr = el.querySelector("#newreg");
-    if (nr) nr.addEventListener("click", () => drawing ? (stopDrawing(), renderValidate(), redraw()) : startDrawing());
     el.querySelectorAll("[data-r]").forEach(d => d.addEventListener("click", ev => {
       if (ev.target.closest("select,input,button")) return;
       selReg = +d.dataset.r; renderValidate(); redraw();
@@ -540,19 +529,62 @@
     el.querySelectorAll("[data-rc]").forEach(x => x.addEventListener("input", () => { a.regions[+x.dataset.rc].comment = x.value; vsave(); }));
     el.querySelectorAll("[data-rd]").forEach(x => x.addEventListener("click", () => { a.regions.splice(+x.dataset.rd, 1); selReg = -1; vsave(); renderValidate(); redraw(); }));
     el.querySelector("#vcom").addEventListener("input", e => { a.comments = e.target.value; vsave(); });
-    el.querySelector("#vprev").addEventListener("click", () => { stopDrawing(); select(list()[k - 2]); });
-    el.querySelector("#vnext").addEventListener("click", () => {
-      a.done = true; stopDrawing(); vsave();
-      if (k === n || list().every(x => vans(x).done)) { V.finished = true; vsave(); renderList(); renderValidate(); redraw(); }
-      else select(list().slice(k).find(x => !vans(x).done) || list().find(x => !vans(x).done));
-    });
     el.querySelector("#vreset").addEventListener("click", () => {
       if (!confirm("Start a new session? Your answers and regions in this browser will be deleted.")) return;
       V = { types: null, order: [], ans: {}, finished: false }; vsave(); stopDrawing(); renderList(); renderValidate(); redraw();
     });
   }
 
+  // ---------------------------------------------------------------- rail and bottom bar (VExAIpath layout)
+  const $ = id => document.getElementById(id);
+  const ZMIN = () => viewer.viewport.getMinZoom(), ZMAX = () => viewer.viewport.getMaxZoom();
+  function zoomToSlider(z) { return Math.log(z / ZMIN()) / Math.log(ZMAX() / ZMIN()); }
+  function syncZoom() {
+    if (mode !== "validate" || !viewer.world.getItemAt(0)) return;
+    const z = viewer.viewport.getZoom(true);
+    $("vb-zoom").value = zoomToSlider(z);
+    $("vb-pct").textContent = Math.round(100 * viewer.world.getItemAt(0).viewportToImageZoom(z)) + "%";
+  }
+  viewer.addHandler("zoom", syncZoom);
+  viewer.addHandler("open", syncZoom);
+  function syncChrome(k, n, nDone, a) {
+    $("vb-k").textContent = k; $("vb-n").textContent = n;
+    $("vb-fill").style.width = (100 * nDone / n).toFixed(0) + "%"; $("vb-ppct").textContent = Math.round(100 * nDone / n) + "%";
+    $("vb-prev").disabled = k === 1;
+    $("vb-next").disabled = !complete(a);
+    $("vb-next").textContent = k === n ? "Finish" : "Next →";
+    $("vr-blend").value = vOp; $("vr-blend").disabled = vView === "split";
+    $("vr-split").classList.toggle("on", vView === "split");
+    $("vr-orig").classList.toggle("on", vView === "overlay" && vOp === 0);
+    $("vr-map").classList.toggle("on", vView === "overlay" && vOp === 1);
+    const canDraw = a.q1 === "no" && a.q4 === "yes";
+    $("vr-new").classList.toggle("hidden", !canDraw);
+    $("vr-new").classList.toggle("on", drawing);
+    $("vr-new").textContent = drawing ? "Drawing…" : "+ New region";
+    $("vr-orig").querySelector(".vr-circ").style.backgroundImage = cur ? `url(data/${cur.id}/top_0.webp)` : "";
+  }
+  const setOp = v => { vOp = v; if (vView !== "overlay") return setView("overlay"); if (heatItem) heatItem.setOpacity(vOp); renderValidate(); };
+  $("vr-blend").addEventListener("input", e => { vOp = +e.target.value; if (heatItem) heatItem.setOpacity(vOp); });
+  $("vr-blend").addEventListener("change", () => renderValidate());
+  $("vr-orig").addEventListener("click", () => setOp(0));
+  $("vr-map").addEventListener("click", () => setOp(1));
+  $("vr-split").addEventListener("click", () => setView(vView === "split" ? "overlay" : "split"));
+  $("vr-new").addEventListener("click", () => drawing ? (stopDrawing(), renderValidate(), redraw()) : startDrawing());
+  $("vb-zin").addEventListener("click", () => viewer.viewport.zoomBy(1.5));
+  $("vb-zout").addEventListener("click", () => viewer.viewport.zoomBy(1 / 1.5));
+  $("vb-reset").addEventListener("click", () => viewer.viewport.goHome());
+  $("vb-zoom").addEventListener("input", e => viewer.viewport.zoomTo(ZMIN() * Math.pow(ZMAX() / ZMIN(), +e.target.value)));
+  $("vb-prev").addEventListener("click", () => { const k = list().indexOf(cur); stopDrawing(); if (k > 0) select(list()[k - 1]); });
+  $("vb-next").addEventListener("click", () => {
+    const L = list(), k = L.indexOf(cur) + 1, a = vans(cur);
+    if (!complete(a)) return;
+    a.done = true; stopDrawing(); vsave();
+    if (k === L.length || L.every(x => vans(x).done)) { V.finished = true; vsave(); renderList(); renderValidate(); redraw(); }
+    else select(L.slice(k).find(x => !vans(x).done) || L.find(x => !vans(x).done));
+  });
+
   function renderSetup(el) {
+    document.body.classList.add("vsetup");
     const n = t => VORDER.filter(id => { const s = slides.find(x => x.id === id); return s && GROUP[s.label] === t; }).length;
     el.innerHTML = `<h2>Validate the heatmaps</h2>
       <p class="muted">This is the questionnaire VExAI uses with pathologists. For each case you see the slide with the model's heatmap and answer three questions about it. If the map misses the lesion, you can outline the regions of interest yourself.</p>
@@ -570,6 +602,7 @@
   }
 
   function renderSummary(el) {
+    document.body.classList.add("vsetup");
     const L = list(), A = L.map(s => vans(s));
     const cnt = (q, v) => A.filter(a => a[q] === v).length;
     const pcts = A.map(a => a.q3).filter(v => v != null);

@@ -10,13 +10,13 @@
 <body>
 <header class="top">
   <div class="brand">
-    <span class="logo">VExAI</span>
+    <span class="logo">VExAI<span class="path">path</span></span>
     <span class="sub">LOCUS lesion maps on breast whole-slide images</span>
   </div>
   <nav class="tabs" role="tablist">
+    <button class="tab" data-mode="validate" role="tab">Validate maps</button>
     <button class="tab active" data-mode="explore" role="tab">Explore</button>
     <button class="tab" data-mode="blind" role="tab">Blind review</button>
-    <button class="tab" data-mode="validate" role="tab">Validate maps</button>
     <button class="tab" data-mode="about" role="tab">About</button>
   </nav>
   <span class="flag">Research prototype · not for diagnosis</span>
@@ -37,9 +37,24 @@
       <button id="zhome" title="Whole slide">⤢</button>
     </div>
     <div class="legend" id="legend"></div>
+    <div class="vrail" id="vrail">
+      <button class="vr-btn" id="vr-split" title="Show the original and the heatmap side by side"><span class="vr-split-ico"><i></i><i></i></span><small>Side by side</small></button>
+      <button class="vr-btn" id="vr-orig" title="Show only the original"><span class="vr-circ orig"></span><small>Original</small></button>
+      <input type="range" id="vr-blend" min="0" max="1" step="0.05" orient="vertical" title="Original ↔ heatmap">
+      <button class="vr-btn" id="vr-map" title="Show the heatmap at full strength"><span class="vr-circ map"></span><small>Map</small></button>
+      <button class="vr-new" id="vr-new" title="Outline a region of interest">+ New region</button>
+    </div>
   </section>
 
   <aside class="panel" id="panel"></aside>
+  <div class="vbar" id="vbar">
+    <span class="vb-l">Zoom</span><button id="vb-zout">−</button><input type="range" id="vb-zoom" min="0" max="1" step="0.001"><button id="vb-zin">+</button>
+    <span id="vb-pct" class="vb-pct">100%</span><button class="vb-reset" id="vb-reset">Reset</button>
+    <span class="vb-sp"></span>
+    <span class="vb-prog"><span class="vb-l">Progress</span><span><b id="vb-k">1</b> <span class="vb-de">of</span> <b id="vb-n">8</b></span></span>
+    <span class="vb-track"><span id="vb-fill"></span></span><span id="vb-ppct" class="vb-pct">0%</span>
+    <button class="vb-nav" id="vb-prev">← Previous</button><button class="vb-nav pri" id="vb-next">Next →</button>
+  </div>
 </main>
 
 <section id="about" class="about hidden">
